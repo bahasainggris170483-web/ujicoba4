@@ -1,0 +1,532 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  query 
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  onAuthStateChanged,
+  signInWithCustomToken 
+} from 'firebase/auth';
+import { 
+  User, 
+  GraduationCap, 
+  ClipboardCheck, 
+  LogOut, 
+  ShieldCheck, 
+  ChevronRight, 
+  ChevronLeft,
+  Timer,
+  CheckCircle2
+} from 'lucide-react';
+
+/**
+ * PENTING UNTUK GITHUB:
+ * Jika Anda menjalankan ini di luar lingkungan khusus, ganti objek di bawah ini
+ * dengan konfigurasi asli dari Firebase Console Anda (Project Settings > Web App).
+ */
+const firebaseConfig = typeof __firebase_config !== 'undefined' 
+  ? JSON.parse(__firebase_config) 
+  : {
+      apiKey: "PASTE_YOUR_API_KEY_HERE",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'english-exam-v1';
+
+// --- Data Soal ---
+const QUESTIONS = [
+  {
+    id: 1,
+    text: "Why do Andre and Monita want to go back to their class?",
+    options: ["Because they are hungry", "Because they are full after having lunch", "Because the bell is ringing", "Because they have a test"],
+    correct: 1
+  },
+  {
+    id: 2,
+    text: "What does Andre remind Monita to do before leaving?",
+    options: ["To buy more snacks", "To wash their hands", "To put their trash in the trash can", "To clean the table"],
+    correct: 2
+  },
+  {
+    id: 3,
+    text: "Monita says: 'I can't eat another bite.' This means...",
+    options: ["She is still hungry", "She is extremely full", "She doesn't like the food", "She wants to buy more snacks"],
+    correct: 1
+  },
+  {
+    id: 4,
+    text: "Andre said, 'Oh no, the trash can is full.' What CAN they do to solve the messy situation?",
+    options: ["They can leave it as it is", "They can find another trash can or report it", "They can throw trash on the floor", "They can't do anything"],
+    correct: 1
+  },
+  {
+    id: 5,
+    text: "Monita: 'We _____ reduce the use of plastic from now on.'",
+    options: ["can", "should", "cannot", "will not"],
+    correct: 0 // corrected to 'can' based on context of ability/possibility
+  },
+  {
+    id: 6,
+    text: "What is the condition of the trash can at the canteen?",
+    options: ["It is empty and clean", "It is broken", "It is missing", "It is full already and the trash is everywhere"],
+    correct: 3
+  },
+  {
+    id: 7,
+    text: "What kind of waste makes the trash bin full?",
+    options: ["Paper and books", "Plastic waste from snack wrappers and straws", "Leftover food and rice", "Leaves and branches"],
+    correct: 1
+  },
+  {
+    id: 8,
+    text: "Galang can show how to wash hands. What is the very first step?",
+    options: ["Apply the hand soap", "Turn on the faucet and wash hands with running water", "Dry hands with a towel", "Rub hands together"],
+    correct: 1
+  },
+  {
+    id: 9,
+    text: "In the context of 'Ability', if Andre says 'I can wash my hands properly', it means...",
+    options: ["He doesn't know how to wash hands", "He is willing to wash hands", "He has the skill to wash hands correctly", "He is afraid of water"],
+    correct: 2
+  },
+  {
+    id: 10,
+    text: "Pipit: 'I ____ clean between my fingers properly.' (Ability statement)",
+    options: ["can", "cannot", "could not", "am not"],
+    correct: 0
+  }
+];
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [role, setRole] = useState(null);
+  const [loginData, setLoginData] = useState({ name: '', class: '', accessCode: '' });
+  const [currentStep, setCurrentStep] = useState('landing');
+  const [examState, setExamState] = useState({
+    currentQuestion: 0,
+    answers: {},
+    isFinished: false,
+    startTime: null,
+    score: 0
+  });
+  const [submissions, setSubmissions] = useState([]);
+
+  // --- Auth Workflow ---
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Auth failed:", err);
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // --- Teacher Real-time Listener ---
+  useEffect(() => {
+    if (!user || role !== 'teacher' || currentStep !== 'dashboard') return;
+
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'submissions'));
+    const unsubscribe = onSnapshot(q, 
+      (snapshot) => {
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        setSubmissions(data);
+      }, 
+      (err) => console.error("Firestore error:", err)
+    );
+    return () => unsubscribe();
+  }, [user, role, currentStep]);
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (role === 'teacher') {
+      if (loginData.accessCode.toUpperCase() === 'FLO') {
+        setCurrentStep('dashboard');
+      } else {
+        alert("Kode akses salah!");
+      }
+    } else {
+      if (loginData.name && loginData.class) {
+        setExamState(prev => ({ ...prev, startTime: new Date().toISOString() }));
+        setCurrentStep('exam');
+      } else {
+        alert("Harap isi nama dan kelas!");
+      }
+    }
+  };
+
+  const submitExam = async () => {
+    if (!user) {
+        alert("Sesi tidak valid. Coba muat ulang halaman.");
+        return;
+    }
+
+    let score = 0;
+    QUESTIONS.forEach((q, idx) => {
+      if (examState.answers[idx] === q.correct) score += 10;
+    });
+
+    const result = {
+      name: loginData.name,
+      class: loginData.class,
+      score: score,
+      userId: user.uid,
+      submittedAt: new Date().toISOString(),
+      answers: examState.answers
+    };
+
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'submissions'), result);
+      setExamState(prev => ({ ...prev, score, isFinished: true }));
+      setCurrentStep('results');
+    } catch (err) {
+      console.error("Submit error:", err);
+      alert("Gagal mengirim jawaban. Periksa koneksi internet Anda.");
+    }
+  };
+
+  // --- UI Views ---
+
+  if (currentStep === 'landing') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 text-center border border-slate-200">
+          <div className="w-20 h-20 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-6">
+            <GraduationCap className="w-10 h-10 text-blue-600" />
+          </div>
+          <h1 className="text-3xl font-bold text-slate-800 mb-2">CBT English Exam</h1>
+          <p className="text-slate-500 mb-8 font-medium">Unit 1 Bab 3: I Can Wash My Hands</p>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <button 
+              onClick={() => { setRole('student'); setCurrentStep('student-login'); }}
+              className="flex flex-col items-center p-6 bg-blue-50 hover:bg-blue-100 rounded-xl transition-all border-2 border-transparent hover:border-blue-200 group"
+            >
+              <User className="w-8 h-8 text-blue-600 mb-2 group-hover:scale-110 transition-transform" />
+              <span className="font-semibold text-blue-800">Siswa</span>
+            </button>
+            <button 
+              onClick={() => { setRole('teacher'); setCurrentStep('teacher-login'); }}
+              className="flex flex-col items-center p-6 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all border-2 border-transparent hover:border-slate-200 group"
+            >
+              <ShieldCheck className="w-8 h-8 text-slate-600 mb-2 group-hover:scale-110 transition-transform" />
+              <span className="font-semibold text-slate-800">Guru</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentStep === 'student-login' || currentStep === 'teacher-login') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 border border-slate-200">
+          <button onClick={() => setCurrentStep('landing')} className="text-slate-400 hover:text-slate-600 mb-6 flex items-center gap-1 font-medium">
+            <ChevronLeft size={20} /> Kembali
+          </button>
+          <h2 className="text-2xl font-bold text-slate-800 mb-6">
+            Login {role === 'student' ? 'Peserta Ujian' : 'Akses Guru'}
+          </h2>
+          <form onSubmit={handleLogin} className="space-y-4">
+            {role === 'student' ? (
+              <>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                  <input 
+                    required
+                    type="text" 
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    value={loginData.name}
+                    onChange={e => setLoginData({...loginData, name: e.target.value})}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">Kelas</label>
+                  <input 
+                    required
+                    type="text" 
+                    placeholder="Contoh: 7A"
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    value={loginData.class}
+                    onChange={e => setLoginData({...loginData, class: e.target.value})}
+                  />
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">Kode Akses Guru</label>
+                <input 
+                  required
+                  type="password" 
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-slate-500 outline-none transition-all"
+                  value={loginData.accessCode}
+                  onChange={e => setLoginData({...loginData, accessCode: e.target.value})}
+                />
+                <p className="text-xs text-slate-400 mt-2 italic font-medium">Info: Gunakan kode akses Anda (FLO)</p>
+              </div>
+            )}
+            <button className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-all active:scale-[0.98]">
+              Mulai Sesi
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentStep === 'exam') {
+    const q = QUESTIONS[examState.currentQuestion];
+    return (
+      <div className="min-h-screen bg-slate-100 flex flex-col">
+        <header className="bg-white shadow-sm p-4 flex justify-between items-center sticky top-0 z-10 border-b">
+          <div className="flex items-center gap-3">
+            <div className="bg-blue-600 text-white p-2 rounded-lg shadow-blue-200 shadow-lg"><ClipboardCheck size={20}/></div>
+            <div>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-[0.2em] leading-none mb-1">CBT ENGLISH EXAM</p>
+              <p className="font-bold text-slate-800 leading-none uppercase">{loginData.name} - {loginData.class}</p>
+            </div>
+          </div>
+          <div className="hidden sm:flex items-center gap-4 bg-slate-100 px-4 py-2 rounded-full font-mono font-bold text-blue-700">
+            <Timer size={18} />
+            <span>SESI SEDANG BERJALAN</span>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-6xl w-full mx-auto p-4 md:p-8 flex flex-col md:flex-row gap-8">
+          <div className="flex-1 bg-white rounded-2xl shadow-sm p-6 md:p-10 border border-slate-200">
+            <div className="mb-8">
+              <span className="bg-blue-600 text-white px-4 py-1.5 rounded-full text-xs font-bold tracking-widest uppercase shadow-md shadow-blue-100">
+                SOAL {q.id} DARI {QUESTIONS.length}
+              </span>
+            </div>
+            <h3 className="text-xl md:text-2xl text-slate-800 font-bold leading-relaxed mb-10">
+              {q.text}
+            </h3>
+            <div className="space-y-4">
+              {q.options.map((opt, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => setExamState(prev => ({
+                    ...prev, 
+                    answers: { ...prev.answers, [examState.currentQuestion]: idx }
+                  }))}
+                  className={`w-full text-left p-5 rounded-xl border-2 transition-all flex items-center gap-5 group ${
+                    examState.answers[examState.currentQuestion] === idx 
+                    ? 'border-blue-600 bg-blue-50 text-blue-700' 
+                    : 'border-slate-100 hover:border-slate-300 bg-slate-50/50 text-slate-600 hover:bg-white'
+                  }`}
+                >
+                  <span className={`w-10 h-10 rounded-full flex items-center justify-center font-bold border-2 transition-colors ${
+                    examState.answers[examState.currentQuestion] === idx 
+                      ? 'bg-blue-600 text-white border-blue-600' 
+                      : 'bg-white border-slate-200 text-slate-400 group-hover:border-slate-400'
+                  }`}>
+                    {String.fromCharCode(65 + idx)}
+                  </span>
+                  <span className="text-lg font-medium">{opt}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <aside className="w-full md:w-80 space-y-6">
+            <div className="bg-white rounded-2xl shadow-sm p-6 border border-slate-200">
+              <h4 className="font-bold text-slate-800 mb-6 text-sm uppercase tracking-wider border-b pb-3 flex items-center justify-between">
+                Navigasi Soal
+                <span className="text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-500">
+                  {Object.keys(examState.answers).length}/{QUESTIONS.length} Terjawab
+                </span>
+              </h4>
+              <div className="grid grid-cols-5 gap-3">
+                {QUESTIONS.map((_, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setExamState(prev => ({...prev, currentQuestion: idx}))}
+                    className={`h-11 rounded-xl font-bold flex items-center justify-center transition-all ${
+                      examState.currentQuestion === idx ? 'ring-2 ring-blue-600 ring-offset-2 scale-110 z-10' : ''
+                    } ${
+                      examState.answers[idx] !== undefined 
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-100' 
+                        : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                ))}
+              </div>
+              
+              {Object.keys(examState.answers).length === QUESTIONS.length && (
+                <div className="mt-10 animate-bounce">
+                  <button 
+                    onClick={submitExam}
+                    className="w-full py-4 bg-green-600 hover:bg-green-700 text-white rounded-xl font-black text-sm uppercase tracking-widest shadow-xl shadow-green-100 transition-all active:scale-95"
+                  >
+                    Kirim Jawaban
+                  </button>
+                </div>
+              )}
+            </div>
+          </aside>
+        </main>
+
+        <footer className="bg-white border-t p-4 flex justify-between items-center sticky bottom-0">
+          <button 
+            disabled={examState.currentQuestion === 0}
+            onClick={() => setExamState(prev => ({...prev, currentQuestion: Math.max(0, prev.currentQuestion - 1)}))}
+            className="flex items-center gap-2 px-8 py-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-30 rounded-xl text-slate-600 font-bold transition-all text-sm uppercase tracking-widest"
+          >
+            <ChevronLeft size={18}/> Prev
+          </button>
+          <button 
+            disabled={examState.currentQuestion === QUESTIONS.length - 1}
+            onClick={() => setExamState(prev => ({...prev, currentQuestion: Math.min(QUESTIONS.length - 1, prev.currentQuestion + 1)}))}
+            className="flex items-center gap-2 px-8 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-30 rounded-xl text-white font-bold transition-all text-sm uppercase tracking-widest shadow-lg shadow-blue-100"
+          >
+            Next <ChevronRight size={18}/>
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
+  if (currentStep === 'results') {
+    return (
+      <div className="min-h-screen bg-blue-600 flex items-center justify-center p-4 font-sans">
+        <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl p-10 text-center animate-in zoom-in duration-500">
+          <div className="w-24 h-24 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
+            <CheckCircle2 className="w-12 h-12 text-green-600" />
+          </div>
+          <h2 className="text-3xl font-black text-slate-800 mb-2">Selesai!</h2>
+          <p className="text-slate-500 mb-8 font-medium">Luar biasa {loginData.name}, datamu sudah tersimpan di sistem guru.</p>
+          
+          <div className="bg-slate-50 rounded-2xl p-8 mb-8 border-2 border-slate-100">
+            <p className="text-xs text-slate-400 uppercase font-black tracking-[0.2em] mb-3">Final Score</p>
+            <p className="text-7xl font-black text-blue-600 tracking-tighter">{examState.score}</p>
+          </div>
+
+          <button 
+            onClick={() => window.location.reload()}
+            className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-sm uppercase tracking-widest hover:bg-black transition-all shadow-xl active:scale-95"
+          >
+            Keluar Aplikasi
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentStep === 'dashboard') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        <header className="bg-white border-b p-4 flex justify-between items-center sticky top-0 z-20">
+          <div className="flex items-center gap-3">
+            <div className="bg-slate-900 text-white p-2 rounded-xl shadow-lg shadow-slate-200"><ShieldCheck size={24}/></div>
+            <div>
+              <h1 className="text-lg font-black text-slate-900 leading-none">TEACHER DASHBOARD</h1>
+              <p className="text-[10px] font-bold text-slate-400 tracking-wider">UNIT 1 BAB 3 MONITORING</p>
+            </div>
+          </div>
+          <button 
+            onClick={() => window.location.reload()}
+            className="flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 rounded-xl hover:bg-red-100 transition-colors font-bold text-xs uppercase tracking-wider"
+          >
+            <LogOut size={16}/> Logout
+          </button>
+        </header>
+
+        <main className="flex-1 p-4 md:p-8">
+          <div className="max-w-6xl mx-auto">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+              <div className="bg-white p-7 rounded-3xl shadow-sm border border-slate-200 relative overflow-hidden group">
+                <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform"><User size={80}/></div>
+                <p className="text-[10px] text-slate-400 font-black tracking-widest mb-1">TOTAL SISWA</p>
+                <p className="text-4xl font-black text-slate-900">{submissions.length}</p>
+              </div>
+              <div className="bg-white p-7 rounded-3xl shadow-sm border border-slate-200 relative overflow-hidden group">
+                <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform"><ClipboardCheck size={80}/></div>
+                <p className="text-[10px] text-slate-400 font-black tracking-widest mb-1">RATA-RATA NILAI</p>
+                <p className="text-4xl font-black text-blue-600">
+                  {submissions.length ? (submissions.reduce((a, b) => a + b.score, 0) / submissions.length).toFixed(1) : '0.0'}
+                </p>
+              </div>
+              <div className="bg-white p-7 rounded-3xl shadow-sm border border-slate-200 relative overflow-hidden group">
+                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:scale-110 transition-transform text-green-500"><CheckCircle2 size={80}/></div>
+                <p className="text-[10px] text-slate-400 font-black tracking-widest mb-1">STATUS SERVER</p>
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 bg-green-500 rounded-full animate-pulse shadow-lg shadow-green-200"></span>
+                  <span className="font-black text-slate-900">REAL-TIME LIVE</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead className="bg-slate-50 border-b">
+                    <tr>
+                      <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Nama Siswa</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Kelas</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Waktu Kirim</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Skor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {submissions.sort((a,b) => new Date(b.submittedAt) - new Date(a.submittedAt)).map((sub) => (
+                      <tr key={sub.id} className="hover:bg-slate-50/80 transition-colors group">
+                        <td className="px-8 py-6 font-black text-slate-900 uppercase tracking-tight group-hover:text-blue-600 transition-colors">{sub.name}</td>
+                        <td className="px-8 py-6 text-slate-500 font-bold">{sub.class}</td>
+                        <td className="px-8 py-6 text-slate-400 font-mono text-xs">
+                          {new Date(sub.submittedAt).toLocaleString('id-ID')}
+                        </td>
+                        <td className="px-8 py-6 text-center">
+                          <span className={`inline-block px-5 py-2 rounded-2xl text-xs font-black tracking-tighter ${
+                            sub.score >= 70 ? 'bg-green-50 text-green-600 border border-green-100' : 'bg-red-50 text-red-600 border border-red-100'
+                          }`}>
+                            {sub.score} <span className="text-[8px] opacity-60">/ 100</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {submissions.length === 0 && (
+                      <tr>
+                        <td colSpan="4" className="px-8 py-20 text-center">
+                          <p className="text-slate-300 font-black text-lg uppercase tracking-widest">Menunggu Peserta...</p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return null;
+}
